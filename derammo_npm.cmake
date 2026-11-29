@@ -139,6 +139,90 @@ function(derammo_npm_test_properties DERAMMO_NPM_TEST DERAMMO_NPM_PACKAGE_DIR)
 	endif()
 endfunction()
 
+# internal: register one ctest entry DERAMMO_NPM_TEST that runs the npm script
+# DERAMMO_NPM_SCRIPT of the package in DERAMMO_NPM_PACKAGE_DIR;
+# DERAMMO_NPM_RUN_DIR and DERAMMO_NPM_WORKSPACE as for
+# derammo_npm_format_target; further arguments are passed to npm after the
+# script name
+function(derammo_npm_add_test DERAMMO_NPM_TEST DERAMMO_NPM_SCRIPT DERAMMO_NPM_PACKAGE_DIR DERAMMO_NPM_RUN_DIR DERAMMO_NPM_WORKSPACE)
+	if(DERAMMO_NPM_WORKSPACE STREQUAL "")
+		set(DERAMMO_NPM_WORKSPACE_ARGS "")
+	else()
+		set(DERAMMO_NPM_WORKSPACE_ARGS --workspace "${DERAMMO_NPM_WORKSPACE}")
+	endif()
+	add_test(NAME ${DERAMMO_NPM_TEST}
+		COMMAND npm run ${DERAMMO_NPM_SCRIPT} ${DERAMMO_NPM_WORKSPACE_ARGS} ${ARGN} --silent
+		WORKING_DIRECTORY "${DERAMMO_NPM_RUN_DIR}"
+	)
+	derammo_npm_test_properties(${DERAMMO_NPM_TEST} "${DERAMMO_NPM_PACKAGE_DIR}")
+endfunction()
+
+# internal: register the test group DERAMMO_NPM_GROUP of the package in
+# DERAMMO_NPM_PACKAGE_DIR as the ctest entry <main-test>_<group>, running the
+# package's `test-<group>` script, labelled like the main test plus
+# group_<group>; a group restricted to build types is disabled in a tree of
+# any other build type, where ctest lists it as not run
+function(derammo_npm_add_group_test DERAMMO_NPM_MAIN_TEST DERAMMO_NPM_GROUP DERAMMO_NPM_PACKAGE_DIR DERAMMO_NPM_RUN_DIR DERAMMO_NPM_WORKSPACE)
+	set(DERAMMO_NPM_GROUP_TEST "${DERAMMO_NPM_MAIN_TEST}_${DERAMMO_NPM_GROUP}")
+	derammo_npm_add_test(${DERAMMO_NPM_GROUP_TEST} test-${DERAMMO_NPM_GROUP}
+		"${DERAMMO_NPM_PACKAGE_DIR}" "${DERAMMO_NPM_RUN_DIR}" "${DERAMMO_NPM_WORKSPACE}")
+	set_property(TEST ${DERAMMO_NPM_GROUP_TEST} APPEND PROPERTY LABELS "group_${DERAMMO_NPM_GROUP}")
+	get_property(DERAMMO_NPM_BUILD_TYPES GLOBAL PROPERTY
+		"DERAMMO_NPM_TEST_GROUP_BUILD_TYPES:${DERAMMO_NPM_PACKAGE_DIR}:${DERAMMO_NPM_GROUP}")
+	if(DERAMMO_NPM_BUILD_TYPES AND NOT CMAKE_BUILD_TYPE IN_LIST DERAMMO_NPM_BUILD_TYPES)
+		set_tests_properties(${DERAMMO_NPM_GROUP_TEST} PROPERTIES DISABLED TRUE)
+	endif()
+endfunction()
+
+# internal: register the main test of the package in DERAMMO_NPM_PACKAGE_DIR
+# as DERAMMO_NPM_MAIN_TEST, running its `test` script if it has one, and
+# every test group the package has declared so far; where the tests run is
+# recorded, so a group declared later can still be registered
+function(derammo_npm_add_tests DERAMMO_NPM_MAIN_TEST DERAMMO_NPM_PACKAGE_DIR DERAMMO_NPM_RUN_DIR DERAMMO_NPM_WORKSPACE)
+	derammo_npm_add_test(${DERAMMO_NPM_MAIN_TEST} test
+		"${DERAMMO_NPM_PACKAGE_DIR}" "${DERAMMO_NPM_RUN_DIR}" "${DERAMMO_NPM_WORKSPACE}" --if-present)
+	set_property(GLOBAL PROPERTY "DERAMMO_NPM_MAIN_TEST:${DERAMMO_NPM_PACKAGE_DIR}"
+		"${DERAMMO_NPM_MAIN_TEST}" "${DERAMMO_NPM_RUN_DIR}" "${DERAMMO_NPM_WORKSPACE}")
+	get_property(DERAMMO_NPM_GROUPS GLOBAL PROPERTY "DERAMMO_NPM_TEST_GROUPS:${DERAMMO_NPM_PACKAGE_DIR}")
+	foreach(DERAMMO_NPM_GROUP IN LISTS DERAMMO_NPM_GROUPS)
+		derammo_npm_add_group_test(${DERAMMO_NPM_MAIN_TEST} ${DERAMMO_NPM_GROUP}
+			"${DERAMMO_NPM_PACKAGE_DIR}" "${DERAMMO_NPM_RUN_DIR}" "${DERAMMO_NPM_WORKSPACE}")
+	endforeach()
+endfunction()
+
+# declare a group of tests of the npm package in the current source directory
+# that runs as a ctest entry of its own, beside the package's main test: the
+# package's `test-<name>` script, which the package provides and which its
+# `test` script leaves out. Call after derammo_npm() in the same directory.
+#
+# derammo_npm_test(<name> [BUILD_TYPES <build-type>...])
+#
+# With BUILD_TYPES, the group runs only in a build tree of one of those build
+# types and is disabled in any other. `make test-group-<name>` at the source
+# root runs the groups of that name, `make debug-test-group-<name>` in the
+# Debug tree.
+function(derammo_npm_test DERAMMO_NPM_GROUP)
+	cmake_parse_arguments(PARSE_ARGV 1 DERAMMO_NPM_TEST "" "" "BUILD_TYPES")
+	set_property(GLOBAL APPEND PROPERTY "DERAMMO_NPM_TEST_GROUPS:${CMAKE_CURRENT_SOURCE_DIR}" ${DERAMMO_NPM_GROUP})
+	set_property(GLOBAL PROPERTY
+		"DERAMMO_NPM_TEST_GROUP_BUILD_TYPES:${CMAKE_CURRENT_SOURCE_DIR}:${DERAMMO_NPM_GROUP}"
+		${DERAMMO_NPM_TEST_BUILD_TYPES})
+	# a standalone package has its main test already; a workspace member is
+	# registered by its workspace root, after every member has declared itself
+	get_property(DERAMMO_NPM_MAIN GLOBAL PROPERTY "DERAMMO_NPM_MAIN_TEST:${CMAKE_CURRENT_SOURCE_DIR}")
+	if(DERAMMO_NPM_MAIN)
+		list(GET DERAMMO_NPM_MAIN 0 DERAMMO_NPM_MAIN_TEST)
+		list(GET DERAMMO_NPM_MAIN 1 DERAMMO_NPM_RUN_DIR)
+		list(LENGTH DERAMMO_NPM_MAIN DERAMMO_NPM_MAIN_LENGTH)
+		set(DERAMMO_NPM_WORKSPACE "")
+		if(DERAMMO_NPM_MAIN_LENGTH GREATER 2)
+			list(GET DERAMMO_NPM_MAIN 2 DERAMMO_NPM_WORKSPACE)
+		endif()
+		derammo_npm_add_group_test(${DERAMMO_NPM_MAIN_TEST} ${DERAMMO_NPM_GROUP}
+			"${CMAKE_CURRENT_SOURCE_DIR}" "${DERAMMO_NPM_RUN_DIR}" "${DERAMMO_NPM_WORKSPACE}")
+	endif()
+endfunction()
+
 # internal: order the given consumer targets after the builds of every locally
 # built tarball the package in DERAMMO_NPM_PACKAGE_DIR depends on; a dependency
 # whose version is file:<path>.tgz names a tarball that `npm pack` left in the
@@ -255,11 +339,8 @@ function(derammo_npm)
 		derammo_npm_tarball_dependencies("${CMAKE_CURRENT_SOURCE_DIR}" ${DERAMMO_CURRENT_TARGET_PREFIX}_npm)
 		derammo_npm_format_target(${DERAMMO_CURRENT_TARGET_PREFIX} "${CMAKE_CURRENT_SOURCE_DIR}" "")
 		derammo_npm_lint_test(${DERAMMO_CURRENT_TARGET_PREFIX} "${CMAKE_CURRENT_SOURCE_DIR}" "")
-		add_test(NAME ${DERAMMO_CURRENT_TARGET_PREFIX}_npm
-			COMMAND npm run test --if-present --silent
-			WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-		)
-		derammo_npm_test_properties(${DERAMMO_CURRENT_TARGET_PREFIX}_npm "${CMAKE_CURRENT_SOURCE_DIR}")
+		derammo_npm_add_tests(${DERAMMO_CURRENT_TARGET_PREFIX}_npm
+			"${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}" "")
 	endif()
 endfunction()
 
@@ -386,16 +467,13 @@ function(derammo_workspaces_auto)
 	add_dependencies(${DERAMMO_CURRENT_TARGET_PREFIX}_npm
 		${DERAMMO_CURRENT_TARGET_PREFIX}_node_modules ${DERAMMO_NPM_MEMBER_TARGETS})
 
-	# one test per member, run from the workspace root so hoisted dependencies
-	# resolve
+	# one test per member, and one per test group a member declared, run from
+	# the workspace root so hoisted dependencies resolve
 	foreach(DERAMMO_NPM_MEMBER_DIR ${DERAMMO_NPM_MEMBER_DIRS})
 		file(RELATIVE_PATH DERAMMO_NPM_MEMBER_RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${DERAMMO_NPM_MEMBER_DIR}")
 		string(REPLACE "/" "_" DERAMMO_NPM_MEMBER_TEST "${DERAMMO_CURRENT_TARGET_PREFIX}_${DERAMMO_NPM_MEMBER_RELATIVE}")
-		add_test(NAME ${DERAMMO_NPM_MEMBER_TEST}
-			COMMAND npm run test --workspace "${DERAMMO_NPM_MEMBER_RELATIVE}" --if-present --silent
-			WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-		)
-		derammo_npm_test_properties(${DERAMMO_NPM_MEMBER_TEST} "${DERAMMO_NPM_MEMBER_DIR}")
+		derammo_npm_add_tests(${DERAMMO_NPM_MEMBER_TEST}
+			"${DERAMMO_NPM_MEMBER_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}" "${DERAMMO_NPM_MEMBER_RELATIVE}")
 	endforeach()
 
 	# export state for a subsequent derammo_npm_install() call from the same directory
