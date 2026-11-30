@@ -121,10 +121,12 @@ endfunction()
 # in DERAMMO_JUNIT_DIR via whatever mechanism the package's test framework
 # offers; vitest reads DERAMMO_JUNIT_FILE in the generated vitest.config.ts,
 # jest-junit reads its own variable, and a package without any known framework
-# is assumed to use `node --test`, which takes reporters from NODE_OPTIONS
+# is assumed to use `node --test`, which takes reporters from NODE_OPTIONS;
+# a package's tests may share state with those of another package and use
+# every processor themselves, so the entry runs with no other test beside it
 function(derammo_npm_test_properties DERAMMO_NPM_TEST DERAMMO_NPM_PACKAGE_DIR)
 	derammo_npm_test_labels("${DERAMMO_NPM_PACKAGE_DIR}" DERAMMO_NPM_LABELS)
-	set_tests_properties(${DERAMMO_NPM_TEST} PROPERTIES LABELS "${DERAMMO_NPM_LABELS}")
+	set_tests_properties(${DERAMMO_NPM_TEST} PROPERTIES LABELS "${DERAMMO_NPM_LABELS}" RUN_SERIAL TRUE)
 	derammo_test_output(${DERAMMO_NPM_TEST})
 
 	set(DERAMMO_NPM_JUNIT_FILE "${DERAMMO_JUNIT_DIR}/${DERAMMO_NPM_TEST}.xml")
