@@ -27,12 +27,13 @@ function(derammo_maven_build)
 
 	# register with ctest as the maven test provider; batch mode disables color
 	# in the captured output, and surefire writes JUnit XML on its own, to the
-	# reportsDirectory configured in the pom
+	# reportsDirectory configured in the pom; the run uses the local maven
+	# repository and every processor, so it has no other test beside it
 	add_test(NAME ${DERAMMO_CURRENT_TARGET_PREFIX}_maven
 		COMMAND ${CMAKE_COMMAND} -E env JAVA_HOME=${JDK} mvn --batch-mode test
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 	)
-	set_tests_properties(${DERAMMO_CURRENT_TARGET_PREFIX}_maven PROPERTIES LABELS maven)
+	set_tests_properties(${DERAMMO_CURRENT_TARGET_PREFIX}_maven PROPERTIES LABELS maven RUN_SERIAL TRUE)
 endfunction()
 
 function(derammo_configure_pom)

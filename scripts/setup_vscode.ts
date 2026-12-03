@@ -70,6 +70,7 @@ defineConfig({
 
 defineConfig({
 	description: "support for C++ error checking against debug build tree",
+	extension: "ms-vscode.cpptools",
 	settings: {
 		"C_Cpp.default.compileCommands": "${workspaceFolder}/@CMAKE_ROOT@/build/Debug/compile_commands.json",
 	},
@@ -81,9 +82,11 @@ defineConfig({
 	settings: {
 		"vitest.nodeEnv": {
 			DERAMMO_BUILD_TYPE: "Release",
+			DERAMMO_UNSAFE_SEARCH_FOR_BINARIES: "1",
 		},
 		"vitest.debugNodeEnv": {
 			DERAMMO_BUILD_TYPE: "Debug",
+			DERAMMO_UNSAFE_SEARCH_FOR_BINARIES: "1",
 		},
 	},
 });

@@ -2,18 +2,23 @@
 
 Build and test through `make` at the cmake root. The cmake root is the folder that contains the `./cmake/` submodule, not the `cmake` folder itself.
 
-| When                      | Run                                             | cwd                |
-|---------------------------|-------------------------------------------------|--------------------|
-| iterating on a change     | `make debug`                                    | cmake root         |
-| running all tests         | `make test`                                     | cmake root         |
-| running one kind of test  | `make test-<label>`, such as `make test-vitest` | cmake root         |
-| listing the kinds of test | `ctest --print-labels`                          | `<platform>/Debug` |
-| running one test          | `ctest -R <name>`                               | `<platform>/Debug` |
-| listing the tests         | `ctest -N`                                      | `<platform>/Debug` |
-| checking style            | `make lint`                                     | cmake root         |
-| fixing formatting         | `make format`                                   | cmake root         |
+| When                      | Run                                             | cwd                  |
+|---------------------------|-------------------------------------------------|----------------------|
+| iterating on a change     | `make debug`                                    | cmake root           |
+| running all tests         | `make test`                                     | cmake root           |
+| running one kind of test  | `make test-<label>`, such as `make test-vitest` | cmake root           |
+| running one test group    | `make test-group-<name>`                        | cmake root           |
+| listing the kinds of test | `ctest --print-labels`                          | `<platform>/Release` |
+| running one test          | `ctest -R <name>`                               | `<platform>/Release` |
+| listing the tests         | `ctest -N`                                      | `<platform>/Release` |
+| checking style            | `make lint`                                     | cmake root           |
+| fixing formatting         | `make format`                                   | cmake root           |
 
-`make test` on a clean tree also writes `test-report.txt`: one line per test, with `FAIL` in the first column for a failing one. The JUnit XML of a run is in `<platform>/Debug/junit/`. Earlier runs may be in `.derammo/test-history/<platform>/<commit>/`.
+`make test` builds and tests the Release tree, which is the formal result. To test the Debug tree while developing, put `debug-` in front: `make debug-test`, `make debug-test-<label>`, `make debug-test-group-<name>`, and run `ctest` in `<platform>/Debug`. `ctest` builds nothing, so build the tree first.
+
+A package can run some of its tests as a test group, a ctest entry of its own with a label that starts with `group_`. A group that ctest lists as `Not Run (Disabled)` does not run in that tree; run it in the other one. Run a package's tests through these targets: running its test framework directly can leave groups out or skip tests without saying why.
+
+`make test` on a clean tree also writes `test-report.txt`: one line per test, with `FAIL` in the first column for a failing one. The JUnit XML of a run is in `<platform>/Release/junit/`. Earlier runs may be in `.derammo/test-history/<platform>/<commit>/`.
 
 ## If you are working unattended
 

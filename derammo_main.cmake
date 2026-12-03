@@ -46,11 +46,17 @@ file(MAKE_DIRECTORY "${DERAMMO_JUNIT_DIR}")
 set(CMAKE_CTEST_ARGUMENTS --output-on-failure --output-junit "${DERAMMO_JUNIT_DIR}/ctest.xml")
 
 # helper for providers whose runners honor the NO_COLOR convention: plain
-# output for the captured log and the JUnit XML path for this test
+# output for the captured log, the JUnit XML path for this test, and what a
+# test needs to load binaries its own tree built: the tree's build type as
+# DERAMMO_BUILD_TYPE, which is how code that is not cmake code learns it, and
+# DERAMMO_UNSAFE_SEARCH_FOR_BINARIES, which permits code that loads a native
+# binary to search the enclosing folders for build output of that build type
 function(derammo_test_output DERAMMO_TEST_NAME)
 	set_property(TEST ${DERAMMO_TEST_NAME} APPEND PROPERTY ENVIRONMENT
 		"NO_COLOR=1"
 		"DERAMMO_JUNIT_FILE=${DERAMMO_JUNIT_DIR}/${DERAMMO_TEST_NAME}.xml"
+		"DERAMMO_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+		"DERAMMO_UNSAFE_SEARCH_FOR_BINARIES=1"
 	)
 endfunction()
 

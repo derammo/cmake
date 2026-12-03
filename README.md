@@ -30,10 +30,13 @@ then edit the top level CMakeLists.txt to add your project name, vendor, and con
 | `configure`      | configure all build types, without building, to be used for development of cmake files                                     |
 | `package`        | build Release, then run CPack (`make package`) in the Release build dir                                                    |
 | `docker`         | build Release, then run the `docker` custom target if the project defines one (non-fatal if missing)                       |
-| `test`           | build Debug, then run every registered test through `ctest --output-on-failure` (gtest, npm, maven, ... see below); on a tree that is clean before and after the build, also write `test-report.txt` and keep the JUnit XML under `.derammo/test-history`|
+| `test`           | build Release, then run every registered test there through `ctest --output-on-failure` (gtest, npm, maven, ... see below); on a tree that is clean before and after the build, also write `test-report.txt` and keep the JUnit XML under `.derammo/test-history`|
 | `test-report.txt`| the same run on its own: fails when the tree is not clean before or after the build, succeeds when the report is written   |
 | `test-<label>`   | like `test`, restricted to one provider label, e.g. `make test-npm`, `make test-jest`                                      |
-| `lint`           | build Debug (configure only with `DERAMMO_SKIP_BUILD=1`), then run the `lint` tests in parallel, see code quality below    |
+| `test-group-<name>` | like `test`, restricted to the test groups of that name, see test groups below                                          |
+| `debug-test`     | build Debug, then run every registered test there; for development, never a report run                                     |
+| `debug-test-<label>`, `debug-test-group-<name>` | the Debug tree's counterparts of `test-<label>` and `test-group-<name>`                    |
+| `lint`           | build Debug (configure only with `DERAMMO_SKIP_BUILD=1`), then run the `lint` tests there, see code quality below          |
 | `format`         | rewrite the sources in place with every formatter the build registered, in the first configured tree, see formatting below |
 | `npm-update`     | move every npm dependency of every npm root to the newest version its range allows, see npm packages below                 |
 | `npm-outdated`   | print what `npm-update` would change, changing nothing                                                                     |
@@ -100,6 +103,31 @@ The `package:vsix` script reads the ignore list to package with (`cmake/vsix_vsc
 
 All testing goes through CTest. Each kind of test support registers the tests it finds with `add_test()` and labels them with the provider name, so the generated `test` target (and `make test` / `cmake\test.cmd`) runs everything, and `ctest -L <label>` or `make test-<label>` runs one kind. `ctest --print-labels` in a build directory lists what a project registered.
 
+The tests are registered in every build tree. `make test` and its variants run them in the Release tree, which is the formal result and the one `test-report.txt` records: the code that ships is the code that is tested. `make debug-test` and its variants run the same tests in the Debug tree, for development, where asserts are on and a debugger sees unoptimized code.
+
+A test says for itself whether it may run beside others. The ctest runs that `make` starts run several tests at a time, and a provider whose tests are not safe that way registers them with the `RUN_SERIAL` property, so each of those runs with no other test beside it. The gtest, npm and maven providers do; the `lint` tests do not, so they are the ones that run in parallel (see code quality below). A test a project registers with its own `add_test()` runs in parallel unless it sets `RUN_SERIAL` too.
+
+### test groups
+
+An npm package can split off a group of its tests to run as a ctest entry of its own, beside its main test. The package's `CMakeLists.txt` declares the group after `derammo_npm()`, and the package provides a `test-<name>` script that runs it and a `test` script that leaves it out:
+
+```cmake
+derammo_npm()
+derammo_npm_test(slow)
+derammo_npm_test(timing BUILD_TYPES Release)
+```
+
+The group is the ctest entry `<main test>_<name>`, labelled like the main test plus `group_<name>`, so `make test-group-<name>` runs the groups of that name across packages and `ctest -R` runs one. With `BUILD_TYPES`, the group is disabled in a build tree of any other build type, where ctest lists it as `Not Run (Disabled)`.
+
+### the build type, for code that is not cmake code
+
+Every test a provider registers runs with two variables in its environment, which together let a test, or the code it loads, load a native binary that its own tree built:
+
+- `DERAMMO_BUILD_TYPE` is the build type of the tree. cmake code reads `CMAKE_BUILD_TYPE` as usual; `DERAMMO_BUILD_TYPE` is for everything else.
+- `DERAMMO_UNSAFE_SEARCH_FOR_BINARIES` permits code that cannot find a binary where the package ships it to search the folders that enclose it for build output, `<Platform>/<build type>/lib/`. It says that this is development and nothing about what the build is for. Production never sets it, so production code never loads a binary it merely came across.
+
+Only ctest sets them. A package whose tests need them when run without ctest, by `npm test` typed in the package or by its test framework directly, sets them in its own test configuration. An editor's test explorer sets both itself; `scripts/setup_vscode.ts` offers the settings.
+
 | provider file         | registers                                                                                                           | labels                                                                           |
 |-----------------------|---------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
 | `derammo_gtest.cmake` | one test per Google Test case, discovered from each `gtest/` target                                                 | `gtest`                                                                          |
@@ -133,7 +161,7 @@ The git pre-commit hook (see `scripts/format_all.sh`) runs the root `make format
 
 Targets registered with `derammo_lint_target(<target>)` (the `library`, `static` and `executable` setup actions add the call) are compiled with strict warnings as errors, and their sources get one ctest per file and check, all labelled `lint`: `make lint` runs them, `make format` rewrites the files with clang-format. The checked files are the target's SOURCES, headers included, which the auto targets list by globbing and a hand-written target must list itself. A C or C++ file in the target's directory, `include/` or `src/` (`gtest/` for a test target) that no registered target lists is not checked; configure names such files in one status line, `lint: not sources of any registered target, so not checked:`, so that leaving one out is a decision.
 
-Each lint test is one tool run on one file, so `make lint` runs them `DERAMMO_LINT_PARALLEL_LEVEL` at a time: 10, or the value set in the environment or as `make lint DERAMMO_LINT_PARALLEL_LEVEL=4`. The setting reaches no other ctest run: `make test` and `make test-lint` run the same tests one at a time, like every other test. A clang-tidy run can take a gigabyte of memory, which is the limit on small machines. `make lint DERAMMO_SKIP_BUILD=1` skips building Debug first; the tests read the sources and the compile database, so the tree is still configured when an input changed.
+Each lint test is one tool run on one file, so every ctest run that `make` starts (`make test`, `make lint`, `make test-lint` and the others) runs them `DERAMMO_LINT_PARALLEL_LEVEL` at a time: the value in `main.make`, or the one set in the environment or as `make test DERAMMO_LINT_PARALLEL_LEVEL=4`. The setting does not make any other test run in parallel (see test providers above). A clang-tidy run can take a gigabyte of memory, which is the limit on small machines. `make lint DERAMMO_SKIP_BUILD=1` skips building Debug first; the tests read the sources and the compile database, so the tree is still configured when an input changed.
 
 | test                 | passes when                                                                                                                                                | needs              |
 |----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------|

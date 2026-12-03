@@ -25,12 +25,14 @@ DERAMMO_CMAKE_SOURCES := $(wildcard cmake/derammo*.cmake)
 # which covers editing or deleting it)
 DERAMMO_LINT_INPUTS := $(wildcard .clang-format .clang-tidy $(HOME)/.local/bin/clang-format $(HOME)/.local/bin/clang-tidy)
 
-# how many lint tests ctest runs at once under `make lint`; each lint test is
-# one tool run on one file with no shared state, so any level is safe, and
-# this reaches no other ctest invocation, whose tests keep running one at a
-# time; set in the environment or as `make lint DERAMMO_LINT_PARALLEL_LEVEL=4`;
-# a clang-tidy run can take a gigabyte, which is the limit on small machines
+# how many lint tests ctest runs at once, in every ctest run started here;
+# each lint test is one tool run on one file with no shared state, so any
+# level is safe; the tests of every other provider are registered RUN_SERIAL,
+# so each of those still runs with nothing beside it; set in the environment
+# or as `make test DERAMMO_LINT_PARALLEL_LEVEL=4`; a clang-tidy run can take a
+# gigabyte, which is the limit on small machines
 DERAMMO_LINT_PARALLEL_LEVEL ?= 10
+DERAMMO_CTEST_PARALLEL := -j $(DERAMMO_LINT_PARALLEL_LEVEL)
 
 # `make lint DERAMMO_SKIP_BUILD=1` runs the lint tests without building Debug
 # first; the tests read sources and the compile database, so the tree is still
@@ -41,7 +43,7 @@ else
 DERAMMO_LINT_PREREQUISITES := debug
 endif
 
-.PHONY: all clean squeaky configure release package docker relWithDebInfo debug probe info test trace lint format npm-update npm-outdated test-report.txt
+.PHONY: all clean squeaky configure release package docker relWithDebInfo debug probe info test debug-test trace lint format npm-update npm-outdated test-report.txt
 all: release $(DERAMMO_ALL_TARGETS)
 
 clean: 
@@ -93,12 +95,17 @@ info:
 # directory, matching CMAKE_CTEST_ARGUMENTS in derammo_main.cmake
 DERAMMO_CTEST_REPORT := --output-on-failure --output-junit junit/ctest.xml
 
+# the build tree whose tests are the formal result: `make test`, its variants
+# and the report run there; the Debug tree is tested by the `debug-test`
+# targets, for development
+DERAMMO_TEST_CONFIG := Release
+
 # a report run of the tests records the state of one commit: it starts from
 # an empty junit folder, keeps a copy of the JUnit XML without the output
 # that is not worth keeping under the commit hash, outside git and outside
 # the build directory, and writes one line per test to the report at the
 # source root (see scripts/junit_report.ts)
-DERAMMO_JUNIT_DIR := $(DERAMMO_PLATFORM)/Debug/junit
+DERAMMO_JUNIT_DIR := $(DERAMMO_PLATFORM)/$(DERAMMO_TEST_CONFIG)/junit
 DERAMMO_TEST_REPORT := test-report.txt
 DERAMMO_TEST_HISTORY := .derammo/test-history/$(DERAMMO_PLATFORM)
 
@@ -112,7 +119,7 @@ DERAMMO_TREE_IS_CLEAN = { derammo_changes=$$(git status --porcelain 2>/dev/null)
 # tests did
 define DERAMMO_RUN_TESTS
 if [ -n "$$derammo_report" ]; then rm -rf $(DERAMMO_JUNIT_DIR) && mkdir -p $(DERAMMO_JUNIT_DIR) || exit; fi; \
-( cd $(DERAMMO_PLATFORM)/Debug && ctest $(DERAMMO_CTEST_REPORT) ); derammo_status=$$?; \
+( cd $(DERAMMO_PLATFORM)/$(DERAMMO_TEST_CONFIG) && ctest $(DERAMMO_CTEST_REPORT) $(DERAMMO_CTEST_PARALLEL) ); derammo_status=$$?; \
 if [ -n "$$derammo_report" ]; then \
 	node cmake/scripts/junit_report.ts $(DERAMMO_JUNIT_DIR) $(DERAMMO_TEST_HISTORY)/$$(git rev-parse HEAD) $(DERAMMO_TEST_REPORT) || exit; \
 	echo "$(DERAMMO_TEST_REPORT) written for $$(git rev-parse --short HEAD)"; \
@@ -122,12 +129,13 @@ exit $$derammo_status
 endef
 
 # every test provider registers with ctest under a label naming the provider
-# (gtest, npm, vitest, jest, maven, ...), so this runs all of them; when the
-# tree is clean before the build and still clean after it, and node is there
-# to write the report, this is a report run
+# (gtest, npm, vitest, jest, maven, ...), so this runs all of them, in the
+# tree of DERAMMO_TEST_CONFIG; when the source tree is clean before the build
+# and still clean after it, and node is there to write the report, this is a
+# report run
 test:
 	@if $(DERAMMO_TREE_IS_CLEAN) && command -v node >/dev/null; then derammo_report=1; else derammo_report=; fi; \
-	$(MAKE) debug || exit; \
+	$(MAKE) release || exit; \
 	if [ -n "$$derammo_report" ] && ! $(DERAMMO_TREE_IS_CLEAN); then derammo_report=; fi; \
 	$(DERAMMO_RUN_TESTS)
 
@@ -138,23 +146,39 @@ $(DERAMMO_TEST_REPORT):
 	@if ! $(DERAMMO_TREE_IS_CLEAN); then \
 		echo "$@: uncommitted changes, commit them first:" >&2; git status --short >&2; exit 1; \
 	fi; \
-	$(MAKE) debug || exit; \
+	$(MAKE) release || exit; \
 	if ! $(DERAMMO_TREE_IS_CLEAN); then \
 		echo "$@: the build changed these, commit them and run again:" >&2; git status --short >&2; exit 1; \
 	fi; \
 	derammo_report=1; derammo_report_asked=1; \
 	$(DERAMMO_RUN_TESTS)
 
+# the same tests in the Debug tree, for development: asserts are on and a
+# debugger sees unoptimized code; never a report run
+debug-test: debug
+	cd $(DERAMMO_PLATFORM)/Debug && ctest $(DERAMMO_CTEST_REPORT) $(DERAMMO_CTEST_PARALLEL)
+
+# run only the test groups of one name, as packages declare them (see
+# derammo_npm_test in derammo_npm.cmake); these rules come before the label
+# rules below, which match the same target names, because the make of some
+# platforms takes the first pattern rule that matches
+test-group-%: release
+	cd $(DERAMMO_PLATFORM)/$(DERAMMO_TEST_CONFIG) && ctest $(DERAMMO_CTEST_REPORT) $(DERAMMO_CTEST_PARALLEL) -L '^group_$*$$'
+debug-test-group-%: debug
+	cd $(DERAMMO_PLATFORM)/Debug && ctest $(DERAMMO_CTEST_REPORT) $(DERAMMO_CTEST_PARALLEL) -L '^group_$*$$'
+
 # run only the tests of one provider, e.g. `make test-npm`; `ctest --print-labels`
 # in the build directory lists what is registered
-test-%: debug
-	cd $(DERAMMO_PLATFORM)/Debug && ctest $(DERAMMO_CTEST_REPORT) -L $*
+test-%: release
+	cd $(DERAMMO_PLATFORM)/$(DERAMMO_TEST_CONFIG) && ctest $(DERAMMO_CTEST_REPORT) $(DERAMMO_CTEST_PARALLEL) -L $*
+debug-test-%: debug
+	cd $(DERAMMO_PLATFORM)/Debug && ctest $(DERAMMO_CTEST_REPORT) $(DERAMMO_CTEST_PARALLEL) -L $*
 
 # the C++ lint checks (format conformance, clang-tidy, file length) are ctests
-# labelled lint; the same tests as `make test-lint`, run DERAMMO_LINT_PARALLEL_LEVEL
-# at a time, after building Debug unless DERAMMO_SKIP_BUILD is set
+# labelled lint; the same tests as `make debug-test-lint`, after building
+# Debug unless DERAMMO_SKIP_BUILD is set
 lint: $(DERAMMO_LINT_PREREQUISITES)
-	cd $(DERAMMO_PLATFORM)/Debug && ctest $(DERAMMO_CTEST_REPORT) -L lint -j $(DERAMMO_LINT_PARALLEL_LEVEL)
+	cd $(DERAMMO_PLATFORM)/Debug && ctest $(DERAMMO_CTEST_REPORT) $(DERAMMO_CTEST_PARALLEL) -L lint
 
 # the configuration whose build tree the tool targets (format, npm-update)
 # run in: the first of Release, Debug and RelWithDebInfo that is configured,
@@ -185,10 +209,6 @@ npm-update: $(DERAMMO_PLATFORM)/$(DERAMMO_TOOL_CONFIG) $(DERAMMO_PLATFORM)/$(DER
 	cd $(DERAMMO_PLATFORM)/$(DERAMMO_TOOL_CONFIG) && make npm_update
 npm-outdated: $(DERAMMO_PLATFORM)/$(DERAMMO_TOOL_CONFIG) $(DERAMMO_PLATFORM)/$(DERAMMO_TOOL_CONFIG)/Makefile
 	cd $(DERAMMO_PLATFORM)/$(DERAMMO_TOOL_CONFIG) && make npm_outdated
-
-# XXX: testRelease
-
-# XXX: if we don't use gtest, how will this tie into release builds?
 
 # generate required folders
 $(DERAMMO_PLATFORM)/Release:
