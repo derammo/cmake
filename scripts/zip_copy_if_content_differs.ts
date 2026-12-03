@@ -2,9 +2,8 @@
 // Copies a zip archive over an earlier one unless both hold the same files
 // with the same content. The times recorded inside an archive are not
 // compared, so an archive that was only built again leaves the earlier one in
-// place, with its modification time brought up to date. Used by the
-// vsix_dist target of derammo_vsix.cmake. Run directly by node without
-// compilation (type stripping).
+// place, with its modification time brought up to date. Run directly by node
+// without compilation (type stripping).
 //
 //   node zip_copy_if_content_differs.ts <new-archive> <destination-archive>
 //

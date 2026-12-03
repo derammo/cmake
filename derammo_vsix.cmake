@@ -67,8 +67,9 @@ function(derammo_vsix)
 	set_property(GLOBAL APPEND PROPERTY DERAMMO_VSIX_DEV_TARGETS ${DERAMMO_CURRENT_TARGET_PREFIX}_dev)
 endfunction()
 
-# define the vsix_dist target (ALL), which copies the VSIX of every extension
-# declared so far into DERAMMO_VSIX_DIST_DIR; call from the root
+# define the publish_extensions target, which copies the VSIX of every
+# extension declared so far into DERAMMO_VSIX_DIST_DIR; it is not part of the
+# default build and runs only when asked for by name; call from the root
 # CMakeLists.txt after the last add_subdirectory() that declares extensions;
 # packaging records the time of the build inside a VSIX, so one that was only
 # built again differs as a file, and it is copied only when its content differs
@@ -82,13 +83,13 @@ function(derammo_vsix_dist DERAMMO_VSIX_DIST_DIR)
 		list(APPEND DERAMMO_VSIX_COPY_COMMANDS
 			COMMAND node "${DERAMMO_VSIX_COPY_IF_CONTENT_DIFFERS}" "${DERAMMO_VSIX_FILE}" "${DERAMMO_VSIX_DIST_DIR}/${DERAMMO_VSIX_FILE_NAME}")
 	endforeach()
-	add_custom_target(vsix_dist ALL
+	add_custom_target(publish_extensions
 		${DERAMMO_VSIX_COPY_COMMANDS}
 		COMMENT "copying VSIX files into ${DERAMMO_VSIX_DIST_DIR}"
 		VERBATIM
 	)
 	if(DERAMMO_VSIX_TARGETS)
-		add_dependencies(vsix_dist ${DERAMMO_VSIX_TARGETS})
+		add_dependencies(publish_extensions ${DERAMMO_VSIX_TARGETS})
 	endif()
 endfunction()
 
